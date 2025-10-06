@@ -1,0 +1,113 @@
+Deploying Node.js App in AKS
+1. Install Rootless Docker
+1.	Update package list: sudo apt update
+2.	Install uidmap: sudo apt install uidmap
+3.	Check subuid and subgid: grep ^$(whoami): /etc/subuid and /etc/subgid
+4.	If not present, add manually: echo "$(whoami):100000:65536" | sudo tee -a /etc/subuid /etc/subgid
+5.	Install rootless Docker: dockerd-rootless-setuptool.sh install
+6.	Start Docker service: systemctl --user start docker
+7.	Enable Docker service: systemctl --user enable docker
+8.	Set environment variables:
+9.	  export PATH=/usr/bin:$PATH
+10.	  export DOCKER_HOST=unix:///run/user/$(id -u)/docker.sock
+11.	Reload shell: source ~/.bashrc
+2. Create Node.js App
+### Create a directory and add the following files:
+app.js
+const express = require('express');
+const app = express();
+const port = 3000;
+
+app.get('/', (req, res) => {
+  res.send('Hello from Node.js app running in Kubernetes!');
+});
+
+app.listen(port, '0.0.0.0', () => {
+  console.log(`App listening at http://localhost:${port}`);
+});
+package.json
+{
+  "name": "node-k8s-app",
+  "version": "1.0.0",
+  "main": "app.js",
+  "scripts": {
+    "start": "node app.js"
+  },
+  "dependencies": {
+    "express": "^4.18.2"
+  }
+}
+3. Create Dockerfile
+FROM node:18-alpine
+
+WORKDIR /usr/src/app
+
+COPY package*.json ./
+RUN npm install
+
+COPY . .
+
+EXPOSE 3000
+CMD ["npm", "start"]
+4. Build and Run Docker Image
+12.	Build image: docker build -t node-k8s-app .
+13.	Run container: docker run -p 3000:3000 node-k8s-app
+14.	Push image to Docker Hub for AKS deployment
+5. Install Azure CLI and Login
+15.	Install CLI: curl -L https://aka.ms/InstallAzureCli | bash
+16.	Set environment variables and reload shell
+17.	If az command not found, run: exec -l $SHELL
+18.	Login: az login
+19.	View account info: az account show
+6. Install kubectl and Configure AKS
+20.	Install kubectl:
+21.	  curl -LO "https://dl.k8s.io/release/$(curl -L -s https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl"
+22.	  chmod +x kubectl
+23.	Set Azure subscription: az account set --subscription <subscription-id>
+24.	Get AKS credentials:
+25.	  az aks get-credentials --resource-group <resource-group> --name <cluster-name> --overwrite-existing
+### Create Deployment and Service
+deployment.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: node-k8s-deployment
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: node-k8s
+  template:
+    metadata:
+      labels:
+        app: node-k8s
+    spec:
+      containers:
+      - name: node-k8s-container
+        image: f7660392/node-k8s-app:latest
+        imagePullPolicy: Always
+        ports:
+        - containerPort: 3000
+### Apply deployment:
+26.	kubectl apply -f deployment.yaml
+service.yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: node-k8s-service
+spec:
+  type: LoadBalancer
+  selector:
+    app: node-k8s
+  ports:
+    - protocol: TCP
+      port: 80
+      targetPort: 3000
+### Apply service:
+27.	kubectl apply -f service.yaml
+8. Access Application
+Access the app using the external IP assigned by the LoadBalancer:
+•	http://<external-ip>
+
+### Why NodePort Didn't Work in AKS
+NodePort services require manual configuration of Azure Network Security Group (NSG) rules to allow traffic on the specified port. Without these rules, external access to NodePort services is blocked.
